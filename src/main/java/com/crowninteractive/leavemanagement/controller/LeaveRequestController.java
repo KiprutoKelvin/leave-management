@@ -30,9 +30,7 @@ public class LeaveRequestController {
         this.leaveRequestService = leaveRequestService;
     }
 
-    // ==========================================
     // CREATE LEAVE REQUEST
-    // ==========================================
 
     @PostMapping
     @Operation(summary = "Create a new leave request")
@@ -47,9 +45,7 @@ public class LeaveRequestController {
                 .body(response);
     }
 
-    // ==========================================
     // GET LEAVE REQUEST BY ID
-    // ==========================================
 
     @GetMapping("/{id}")
     @Operation(summary = "Retrieve leave request by ID")
@@ -61,9 +57,7 @@ public class LeaveRequestController {
         );
     }
 
-    // ==========================================
     // APPROVE OR REJECT LEAVE REQUEST
-    // ==========================================
 
     @PatchMapping("/{id}/decision")
     @Operation(summary = "Approve or reject a leave request")
@@ -79,9 +73,7 @@ public class LeaveRequestController {
         );
     }
 
-    // ==========================================
     // LIST EMPLOYEE REQUESTS WITH PAGINATION
-    // ==========================================
 
     @GetMapping
     @Operation(summary = "List employee leave requests with pagination")
