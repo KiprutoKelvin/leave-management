@@ -3,76 +3,55 @@ package com.crowninteractive.leavemanagement.integration;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.resttestclient.TestRestTemplate;
-import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureTestRestTemplate;
+import org.springframework.boot.resttestclient.autoconfigure.AutoConfigureRestTestClient;
 import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.boot.testcontainers.service.connection.ServiceConnection;
-import org.springframework.http.HttpEntity;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.HttpMethod;
-import org.springframework.http.HttpStatus;
-import org.springframework.http.MediaType;
-import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.DynamicPropertyRegistry;
+import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.jdbc.JdbcTestUtils;
+import org.springframework.test.web.servlet.client.RestTestClient;
 import org.testcontainers.junit.jupiter.Container;
 import org.testcontainers.junit.jupiter.Testcontainers;
 import org.testcontainers.postgresql.PostgreSQLContainer;
-import tools.jackson.databind.JsonNode;
-import tools.jackson.databind.ObjectMapper;
 
 import java.time.DayOfWeek;
 import java.time.LocalDate;
 import java.util.Map;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotNull;
-
 @Testcontainers
-@AutoConfigureTestRestTemplate
-@SpringBootTest(
-        webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
-        properties = {
-                "spring.flyway.enabled=true",
-                "spring.jpa.hibernate.ddl-auto=validate"
-        }
-)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@AutoConfigureRestTestClient
 class LeaveRequestIntegrationTest {
 
-    // @ServiceConnection wires spring.datasource.* automatically
     @Container
-    @ServiceConnection
+    @SuppressWarnings("resource")
     static final PostgreSQLContainer POSTGRES =
             new PostgreSQLContainer("postgres:17")
                     .withDatabaseName("leave_management_test")
                     .withUsername("test_user")
                     .withPassword("test_password");
 
+    @DynamicPropertySource
+    static void configureDatabase(DynamicPropertyRegistry registry) {
+        registry.add("spring.datasource.url", POSTGRES::getJdbcUrl);
+        registry.add("spring.datasource.username", POSTGRES::getUsername);
+        registry.add("spring.datasource.password", POSTGRES::getPassword);
+        registry.add("spring.flyway.enabled", () -> true);
+        registry.add("spring.jpa.hibernate.ddl-auto", () -> "validate");
+    }
+
     @Autowired
-    private TestRestTemplate restTemplate;
+    private RestTestClient restTestClient;
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
-    // Jackson 3 mapper. If no bean is found in your setup, replace with:
-    // private final ObjectMapper objectMapper = new ObjectMapper();
-    @Autowired
-    private ObjectMapper objectMapper;
-
-    @LocalServerPort
-    private int port;
-
     private Long employeeId;
-
-    private String baseUrl() {
-        return "http://localhost:" + port + "/api/v1/leave-requests";
-    }
 
     @BeforeEach
     void setUp() {
-        // Child table first so the foreign key doesn't block the delete
-        jdbcTemplate.update("DELETE FROM leave_requests");
-        jdbcTemplate.update("DELETE FROM employees");
+        // Child table first: leave_requests references employees
+        JdbcTestUtils.deleteFromTables(jdbcTemplate, "leave_requests", "employees");
 
         employeeId = jdbcTemplate.queryForObject("""
                 INSERT INTO employees
@@ -88,93 +67,87 @@ class LeaveRequestIntegrationTest {
         );
     }
 
-
-    // Create / read
-
     @Test
-    void shouldCreateLeaveRequestSuccessfully() throws Exception {
+    void shouldCreateLeaveRequestSuccessfully() {
         LocalDate start = nextWorkingDay();
-        LocalDate end = addWorkingDays(start, 4);
 
-        ResponseEntity<String> response =
-                createLeaveRequest(start, end, "Annual vacation");
-
-        assertEquals(HttpStatus.CREATED, response.getStatusCode());
-
-        JsonNode body = objectMapper.readTree(response.getBody());
-
-        assertNotNull(body.get("id"));
-        assertEquals(employeeId, body.get("employeeId").asLong());
-        assertEquals(5, body.get("totalDays").asInt());
-        assertEquals("PENDING", body.get("status").asText());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(start, addWorkingDays(start, 4),
+                        "Annual vacation"))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody()
+                .jsonPath("$.id").exists()
+                .jsonPath("$.employeeId").isEqualTo(employeeId)
+                .jsonPath("$.totalDays").isEqualTo(5)
+                .jsonPath("$.status").isEqualTo("PENDING");
     }
 
     @Test
-    void shouldRetrieveLeaveRequestById() throws Exception {
+    void shouldRetrieveLeaveRequestById() {
         LocalDate start = nextWorkingDay();
 
-        ResponseEntity<String> created =
-                createLeaveRequest(start, start, "Personal leave");
+        long requestId = createRequestAndGetId(start, start, "Personal leave");
 
-        long requestId = idOf(created);
-
-        ResponseEntity<String> response = restTemplate.getForEntity(
-                baseUrl() + "/" + requestId,
-                String.class
-        );
-
-        assertEquals(HttpStatus.OK, response.getStatusCode());
-
-        JsonNode body = objectMapper.readTree(response.getBody());
-
-        assertEquals(requestId, body.get("id").asLong());
-        assertEquals("PENDING", body.get("status").asText());
+        restTestClient.get()
+                .uri("/api/v1/leave-requests/{id}", requestId)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.id").isEqualTo(requestId)
+                .jsonPath("$.status").isEqualTo("PENDING");
     }
 
     @Test
-    void shouldListLeaveRequestsWithPagination() throws Exception {
+    void shouldReturnNotFoundForUnknownRequest() {
+        restTestClient.get()
+                .uri("/api/v1/leave-requests/999999")
+                .exchange()
+                .expectStatus().isNotFound();
+    }
+
+    @Test
+    void shouldListEmployeeRequestsWithPagination() {
         LocalDate start = nextWorkingDay();
 
-        createLeaveRequest(start, start, "First request");
+        createRequestAndGetId(start, start, "First request");
 
         LocalDate secondDate = addWorkingDays(start, 2);
-        createLeaveRequest(secondDate, secondDate, "Second request");
+        createRequestAndGetId(secondDate, secondDate, "Second request");
 
-        ResponseEntity<String> response = restTemplate.getForEntity(
-                baseUrl() + "?employeeId=" + employeeId + "&page=0&size=10",
-                String.class
-        );
-
-        assertEquals(HttpStatus.OK, response.getStatusCode());
-
-        JsonNode body = objectMapper.readTree(response.getBody());
-
-        assertEquals(2, body.get("totalElements").asInt());
-        assertEquals(2, body.get("content").size());
+        restTestClient.get()
+                .uri("/api/v1/leave-requests?employeeId={id}&page=0&size=10",
+                        employeeId)
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.totalElements").isEqualTo(2)
+                .jsonPath("$.page").isEqualTo(0)
+                .jsonPath("$.size").isEqualTo(10)
+                .jsonPath("$.content.length()").isEqualTo(2);
     }
 
-    // Validation
-
     @Test
-    void shouldRejectStartDateAfterEndDate() {
+    void shouldRejectRequestWhenStartDateIsAfterEndDate() {
         LocalDate start = nextWorkingDay();
 
-        ResponseEntity<String> response = createLeaveRequest(
-                start.plusDays(5), start, "Invalid date range"
-        );
-
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(start.plusDays(5), start, "Invalid dates"))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 
     @Test
     void shouldRejectPastLeaveDates() {
         LocalDate yesterday = LocalDate.now().minusDays(1);
 
-        ResponseEntity<String> response = createLeaveRequest(
-                yesterday, yesterday, "Past leave"
-        );
-
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(yesterday, yesterday, "Past leave"))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 
     @Test
@@ -182,11 +155,11 @@ class LeaveRequestIntegrationTest {
         LocalDate saturday = nextSaturday();
         LocalDate sunday = saturday.plusDays(1);
 
-        ResponseEntity<String> response = createLeaveRequest(
-                saturday, sunday, "Weekend leave"
-        );
-
-        assertEquals(HttpStatus.BAD_REQUEST, response.getStatusCode());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(saturday, sunday, "Weekend leave"))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 
     @Test
@@ -194,19 +167,87 @@ class LeaveRequestIntegrationTest {
         LocalDate start = nextWorkingDay();
         LocalDate end = addWorkingDays(start, 2);
 
-        ResponseEntity<String> first =
-                createLeaveRequest(start, end, "First request");
+        createRequestAndGetId(start, end, "First request");
 
-        // Starts on the last day of the first request, so it always overlaps
-        ResponseEntity<String> second =
-                createLeaveRequest(end, addWorkingDays(end, 2), "Overlapping request");
-
-        assertEquals(HttpStatus.CREATED, first.getStatusCode());
-        assertEquals(HttpStatus.BAD_REQUEST, second.getStatusCode());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(
+                        start.plusDays(1),
+                        end.plusDays(1),
+                        "Overlapping request"
+                ))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 
     @Test
-    void shouldNotExceedAnnualLeaveAllowance() {
+    void shouldApprovePendingRequest() {
+        LocalDate start = nextWorkingDay();
+        long requestId = createRequestAndGetId(start, start, "Annual leave");
+
+        restTestClient.patch()
+                .uri("/api/v1/leave-requests/{id}/decision", requestId)
+                .body(decisionRequest("APPROVED", "Approved by manager"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo("APPROVED");
+    }
+
+    @Test
+    void shouldRejectPendingRequest() {
+        LocalDate start = nextWorkingDay();
+        long requestId = createRequestAndGetId(start, start, "Personal leave");
+
+        restTestClient.patch()
+                .uri("/api/v1/leave-requests/{id}/decision", requestId)
+                .body(decisionRequest("REJECTED", "Insufficient team coverage"))
+                .exchange()
+                .expectStatus().isOk()
+                .expectBody()
+                .jsonPath("$.status").isEqualTo("REJECTED");
+    }
+
+    @Test
+    void shouldNotAllowSecondDecision() {
+        LocalDate start = nextWorkingDay();
+        long requestId = createRequestAndGetId(start, start, "Annual leave");
+
+        restTestClient.patch()
+                .uri("/api/v1/leave-requests/{id}/decision", requestId)
+                .body(decisionRequest("APPROVED", "Approved"))
+                .exchange()
+                .expectStatus().isOk();
+
+        restTestClient.patch()
+                .uri("/api/v1/leave-requests/{id}/decision", requestId)
+                .body(decisionRequest("REJECTED", "Changed decision"))
+                .exchange()
+                .expectStatus().isBadRequest();
+    }
+
+    @Test
+    void shouldAllowOverlappingRequestAfterPreviousRequestIsRejected() {
+        LocalDate start = nextWorkingDay();
+        LocalDate end = addWorkingDays(start, 2);
+
+        long requestId = createRequestAndGetId(start, end, "First request");
+
+        restTestClient.patch()
+                .uri("/api/v1/leave-requests/{id}/decision", requestId)
+                .body(decisionRequest("REJECTED", "Rejected"))
+                .exchange()
+                .expectStatus().isOk();
+
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(start, end, "Replacement request"))
+                .exchange()
+                .expectStatus().isCreated();
+    }
+
+    @Test
+    void shouldEnforceAnnualLeaveAllowance() {
         jdbcTemplate.update(
                 "UPDATE employees SET annual_leave_allowance = 5 WHERE id = ?",
                 employeeId
@@ -215,142 +256,71 @@ class LeaveRequestIntegrationTest {
         LocalDate start = nextWorkingDay();
         LocalDate fifthWorkingDay = addWorkingDays(start, 4);
 
-        ResponseEntity<String> first = createLeaveRequest(
-                start, fifthWorkingDay, "Five days of leave"
-        );
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(start, fifthWorkingDay, "Five days"))
+                .exchange()
+                .expectStatus().isCreated();
 
-        assertEquals(HttpStatus.CREATED, first.getStatusCode());
+        LocalDate sixthWorkingDay = addWorkingDays(start, 5);
 
-        LocalDate additionalDay = addWorkingDays(start, 5);
-
-        ResponseEntity<String> second = createLeaveRequest(
-                additionalDay, additionalDay, "Additional day"
-        );
-
-        assertEquals(HttpStatus.BAD_REQUEST, second.getStatusCode());
+        restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(
+                        sixthWorkingDay,
+                        sixthWorkingDay,
+                        "Additional day"
+                ))
+                .exchange()
+                .expectStatus().isBadRequest();
     }
 
-    // Decisions
-
-    @Test
-    void shouldApprovePendingLeaveRequest() throws Exception {
-        LocalDate start = nextWorkingDay();
-
-        ResponseEntity<String> created =
-                createLeaveRequest(start, start, "Annual leave");
-
-        ResponseEntity<String> decision =
-                makeDecision(idOf(created), "APPROVED", "Approved by manager");
-
-        assertEquals(HttpStatus.OK, decision.getStatusCode());
-
-        JsonNode body = objectMapper.readTree(decision.getBody());
-
-        assertEquals("APPROVED", body.get("status").asText());
-    }
-
-    @Test
-    void shouldRejectPendingLeaveRequest() throws Exception {
-        LocalDate start = nextWorkingDay();
-
-        ResponseEntity<String> created =
-                createLeaveRequest(start, start, "Personal leave");
-
-        ResponseEntity<String> decision = makeDecision(
-                idOf(created),
-                "REJECTED",
-                "Insufficient team coverage"
-        );
-
-        assertEquals(HttpStatus.OK, decision.getStatusCode());
-
-        JsonNode body = objectMapper.readTree(decision.getBody());
-
-        assertEquals("REJECTED", body.get("status").asText());
-    }
-
-    @Test
-    void shouldNotAllowSecondDecisionOnAlreadyDecidedRequest() throws Exception {
-        LocalDate start = nextWorkingDay();
-
-        ResponseEntity<String> created =
-                createLeaveRequest(start, start, "Annual leave");
-
-        long requestId = idOf(created);
-
-        makeDecision(requestId, "APPROVED", "Approved");
-
-        ResponseEntity<String> secondDecision =
-                makeDecision(requestId, "REJECTED", "Changed decision");
-
-        assertEquals(HttpStatus.BAD_REQUEST, secondDecision.getStatusCode());
-    }
-
-    @Test
-    void shouldAllowNewRequestAfterPreviousRequestIsRejected() throws Exception {
-        LocalDate start = nextWorkingDay();
-        LocalDate end = addWorkingDays(start, 2);
-
-        ResponseEntity<String> created =
-                createLeaveRequest(start, end, "First request");
-
-        makeDecision(idOf(created), "REJECTED", "Rejected");
-
-        ResponseEntity<String> second =
-                createLeaveRequest(start, end, "Replacement request");
-
-        assertEquals(HttpStatus.CREATED, second.getStatusCode());
-    }
-
-    // Helpers
-
-    private long idOf(ResponseEntity<String> response) throws Exception {
-        return objectMapper.readTree(response.getBody()).get("id").asLong();
-    }
-
-    private ResponseEntity<String> createLeaveRequest(
-            LocalDate startDate,
-            LocalDate endDate,
+    private Map<String, Object> createRequest(
+            LocalDate start,
+            LocalDate end,
             String reason
     ) {
-        Map<String, Object> request = Map.of(
+        return Map.of(
                 "employeeId", employeeId,
-                "startDate", startDate.toString(),
-                "endDate", endDate.toString(),
+                "startDate", start.toString(),
+                "endDate", end.toString(),
                 "reason", reason
         );
-
-        return restTemplate.postForEntity(baseUrl(), request, String.class);
     }
 
-    private ResponseEntity<String> makeDecision(
-            long requestId,
+    private Map<String, Object> decisionRequest(
             String decision,
             String comment
     ) {
-        Map<String, Object> request = Map.of(
+        return Map.of(
                 "decision", decision,
                 "managerComment", comment
         );
-
-        HttpHeaders headers = new HttpHeaders();
-        headers.setContentType(MediaType.APPLICATION_JSON);
-
-        HttpEntity<Map<String, Object>> entity = new HttpEntity<>(request, headers);
-
-        return restTemplate.exchange(
-                baseUrl() + "/" + requestId + "/decision",
-                HttpMethod.PATCH,
-                entity,
-                String.class
-        );
     }
 
-    /** First weekday on or after tomorrow + 1 year (year added first so the result is never a weekend). */
+    private long createRequestAndGetId(
+            LocalDate start,
+            LocalDate end,
+            String reason
+    ) {
+        Map<?, ?> body = restTestClient.post()
+                .uri("/api/v1/leave-requests")
+                .body(createRequest(start, end, reason))
+                .exchange()
+                .expectStatus().isCreated()
+                .expectBody(Map.class)
+                .returnResult()
+                .getResponseBody();
+
+        // Jackson may deserialize small ids as Integer, so go through Number
+        return ((Number) body.get("id")).longValue();
+    }
+
     private LocalDate nextWorkingDay() {
         LocalDate date = LocalDate.now().plusYears(1).plusDays(1);
 
-        while (isWeekend(date)) {
+        while (date.getDayOfWeek() == DayOfWeek.SATURDAY
+                || date.getDayOfWeek() == DayOfWeek.SUNDAY) {
             date = date.plusDays(1);
         }
 
@@ -364,7 +334,8 @@ class LeaveRequestIntegrationTest {
         while (added < days) {
             result = result.plusDays(1);
 
-            if (!isWeekend(result)) {
+            if (result.getDayOfWeek() != DayOfWeek.SATURDAY
+                    && result.getDayOfWeek() != DayOfWeek.SUNDAY) {
                 added++;
             }
         }
@@ -380,10 +351,5 @@ class LeaveRequestIntegrationTest {
         }
 
         return date;
-    }
-
-    private boolean isWeekend(LocalDate date) {
-        return date.getDayOfWeek() == DayOfWeek.SATURDAY
-                || date.getDayOfWeek() == DayOfWeek.SUNDAY;
     }
 }
