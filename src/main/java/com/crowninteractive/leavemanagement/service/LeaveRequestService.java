@@ -180,6 +180,13 @@ public class LeaveRequestService {
             );
         }
 
+        if (decisionDto.decision() != LeaveStatus.APPROVED
+                && decisionDto.decision() != LeaveStatus.REJECTED) {
+            throw new BusinessRuleException(
+                    "Decision must be APPROVED or REJECTED"
+            );
+        }
+
         leaveRequest.makeDecision(
                 decisionDto.decision(),
                 decisionDto.managerComment()
