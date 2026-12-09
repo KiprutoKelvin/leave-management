@@ -1,7 +1,9 @@
 package com.crowninteractive.leavemanagement.entity;
 
 import jakarta.persistence.*;
+import lombok.Getter;
 
+@Getter
 @Entity
 @Table(name = "employees")
 public class Employee {
@@ -34,23 +36,4 @@ public class Employee {
         this.annualLeaveAllowance = annualLeaveAllowance;
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public String getFirstName() {
-        return firstName;
-    }
-
-    public String getLastName() {
-        return lastName;
-    }
-
-    public String getEmail() {
-        return email;
-    }
-
-    public Integer getAnnualLeaveAllowance() {
-        return annualLeaveAllowance;
-    }
 }
