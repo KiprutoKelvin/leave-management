@@ -33,7 +33,7 @@ public class Employee {
         this.firstName = firstName;
         this.lastName = lastName;
         this.email = email;
-        this.annualLeaveAllowance = annualLeaveAllowance;
+        this.annualLeaveAllowance = annualLeaveAllowance != null ? annualLeaveAllowance : 20;
     }
 
 }
