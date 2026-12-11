@@ -1,6 +1,7 @@
 package com.crowninteractive.leavemanagement.entity;
 
 import jakarta.persistence.*;
+import lombok.Getter;
 
 import java.time.LocalDateTime;
 import java.time.LocalDate;
@@ -9,36 +10,46 @@ import java.time.LocalDate;
 @Table(name = "leave_requests")
 public class LeaveRequest {
 
+    @Getter
     @Id
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    @Getter
     @ManyToOne(fetch = FetchType.LAZY, optional = false)
     @JoinColumn(name = "employee_id", nullable = false)
     private Employee employee;
 
+    @Getter
     @Column(name = "start_date", nullable = false)
     private LocalDate startDate;
 
+    @Getter
     @Column(name = "end_date", nullable = false)
     private LocalDate endDate;
 
+    @Getter
     @Column(name = "total_days", nullable = false)
     private Integer totalDays;
 
+    @Getter
     @Column(nullable = false, length = 500)
     private String reason;
 
+    @Getter
     @Enumerated(EnumType.STRING)
     @Column(nullable = false, length = 20)
     private LeaveStatus status = LeaveStatus.PENDING;
 
+    @Getter
     @Column(name = "decision_comment", length = 500)
     private String decisionComment;
 
+    @Getter
     @Column(name = "created_at", nullable = false)
     private LocalDateTime createdAt;
 
+    @Getter
     @Column(name = "decided_at")
     private LocalDateTime decidedAt;
 
@@ -60,7 +71,6 @@ public class LeaveRequest {
         this.endDate = endDate;
         this.totalDays = totalDays;
         this.reason = reason;
-        this.status = LeaveStatus.PENDING;
         this.createdAt = LocalDateTime.now();
     }
 
@@ -84,43 +94,4 @@ public class LeaveRequest {
         this.decidedAt = LocalDateTime.now();
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public Employee getEmployee() {
-        return employee;
-    }
-
-    public LocalDate getStartDate() {
-        return startDate;
-    }
-
-    public LocalDate getEndDate() {
-        return endDate;
-    }
-
-    public Integer getTotalDays() {
-        return totalDays;
-    }
-
-    public String getReason() {
-        return reason;
-    }
-
-    public LeaveStatus getStatus() {
-        return status;
-    }
-
-    public String getDecisionComment() {
-        return decisionComment;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public LocalDateTime getDecidedAt() {
-        return decidedAt;
-    }
 }
