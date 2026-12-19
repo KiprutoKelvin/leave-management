@@ -7,10 +7,13 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.Positive;
 
 import org.springframework.data.domain.PageRequest;
 import org.springframework.data.domain.Pageable;
+import org.springframework.data.domain.Sort;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 
@@ -77,28 +80,14 @@ public class LeaveRequestController {
 
     @GetMapping
     @Operation(summary = "List employee leave requests with pagination")
-    public ResponseEntity<PageResponseDto<LeaveResponseDto>>
-    getEmployeeLeaveRequests(
-
+    public ResponseEntity<PageResponseDto<LeaveResponseDto>> getEmployeeLeaveRequests(
             @RequestParam @Positive Long employeeId,
+            @RequestParam(defaultValue = "0") @Min(0) int page,
+            @RequestParam(defaultValue = "10") @Min(1) @Max(100) int size) {
 
-            @RequestParam(defaultValue = "0") int page,
-
-            @RequestParam(defaultValue = "10") int size) {
-
-        if (page < 0 || size < 1 || size > 100) {
-            throw new IllegalArgumentException(
-                    "Page must be >= 0 and size must be between 1 and 100"
-            );
-        }
-
-        Pageable pageable = PageRequest.of(page, size);
+        Pageable pageable = PageRequest.of(page, size, Sort.by("id").descending());
 
         return ResponseEntity.ok(
-                leaveRequestService.getEmployeeLeaveRequests(
-                        employeeId,
-                        pageable
-                )
-        );
+                leaveRequestService.getEmployeeLeaveRequests(employeeId, pageable));
     }
 }
